@@ -3,89 +3,212 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>로또 분석 추천기</title>
+<title>lotto-lab: 로또 6/45 통계 실험실</title>
+<meta name="description" content="매주 스스로 채점하고 가중치를 바꾸는 로또 6/45 추천 실험">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
 <style>
-  :root { color-scheme: light dark; --ball: #e8eaf0; --muted: #888; }
-  body { font: 15px/1.5 system-ui, sans-serif; max-width: 760px; margin: 2rem auto; padding: 0 1rem; }
-  h2 { margin-top: 2rem; font-size: 1.1rem; }
-  table { border-collapse: collapse; width: 100%; }
-  th, td { text-align: left; padding: .35rem .5rem; border-bottom: 1px solid #8884; }
-  td.num { text-align: right; font-variant-numeric: tabular-nums; }
-  .ball { display: inline-block; width: 2em; height: 2em; line-height: 2em; text-align: center; border-radius: 50%;
-          background: var(--ball); color: #222; margin-right: .2em; font-weight: 600; }
-  .hit { background: #f5c542; }
-  .note { color: var(--muted); font-size: .9em; }
-  svg text { fill: currentColor; font-size: 11px; }
+  /* 로또 용지: 흰 종이 + 분홍 인쇄 잉크 + 검은 사인펜 마킹. 공 색은 동행복권 공식 구간색 */
+  :root {
+    --paper: #fffdfd;
+    --ink: #d6336c;          /* 용지 인쇄색 */
+    --ink-soft: #fbe3ec;
+    --marker: #1d1d1f;       /* 마킹 사인펜 */
+    --text: #26262b;
+    --muted: #6b6b76;
+    --b1: #fbc400; --b2: #69c8f2; --b3: #ff7272; --b4: #aaaaaa; --b5: #b0d840;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: #f3eef0; color: var(--text);
+    font-family: "Pretendard Variable", Pretendard, system-ui, sans-serif;
+    font-size: 16px; line-height: 1.6; font-feature-settings: "tnum"; word-break: keep-all;
+  }
+  .slip {
+    max-width: 760px; margin: 32px auto; background: var(--paper);
+    border-top: 10px solid var(--ink); padding: 32px 40px 40px;
+  }
+  header { display: grid; grid-template-columns: 1fr auto; gap: 8px 24px; align-items: end;
+           border-bottom: 2px solid var(--ink); padding-bottom: 20px; }
+  .brand { margin: 0; font-size: 15px; font-weight: 700; color: var(--ink); }
+  h1 { margin: 0; grid-column: 1; font-size: clamp(32px, 6vw, 48px); line-height: 1.1; font-weight: 800; letter-spacing: -0.02em; }
+  .draw { grid-column: 2; grid-row: 1 / span 2; text-align: right; font-size: 14px; color: var(--muted); }
+  .draw b { display: block; color: var(--text); font-size: 18px; }
+  h2 { font-size: 20px; font-weight: 750; margin: 40px 0 4px; letter-spacing: -0.01em; }
+  .lead { margin: 0 0 16px; color: var(--muted); font-size: 15px; }
+
+  .ball { display: inline-grid; place-items: center; width: 40px; height: 40px; border-radius: 50%;
+          font-weight: 700; font-size: 16px; color: #fff; text-shadow: 0 1px 1px rgb(0 0 0 / .25);
+          box-shadow: inset -3px -4px 0 rgb(0 0 0 / .12); }
+  .ball.r1 { background: var(--b1); } .ball.r2 { background: var(--b2); } .ball.r3 { background: var(--b3); }
+  .ball.r4 { background: var(--b4); } .ball.r5 { background: var(--b5); }
+  .ball.miss { background: #ecebef; color: #9a9aa4; text-shadow: none; box-shadow: none; }
+  .balls { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .plus { color: var(--muted); font-weight: 700; margin: 0 2px; }
+
+  /* 추천 게임: 용지의 A~E 줄 */
+  .games { list-style: none; margin: 0; padding: 0; }
+  .games li { display: grid; grid-template-columns: 36px 1fr auto; align-items: center; gap: 12px;
+              padding: 10px 0; border-bottom: 1px dashed #f0bfd0; }
+  .games li:last-child { border-bottom: 0; }
+  .tag { display: grid; place-items: center; width: 28px; height: 28px; border: 1.5px solid var(--ink);
+         color: var(--ink); font-weight: 800; font-size: 14px; }
+  .strategy { color: var(--muted); font-size: 14px; }
+  .hits { font-weight: 700; font-size: 14px; min-width: 3em; text-align: right; }
+
+  .empty { margin: 0; padding: 16px 20px; background: var(--ink-soft); color: #8c2349; font-size: 15px; }
+
+  table { border-collapse: collapse; width: 100%; font-size: 15px; }
+  th { text-align: right; font-weight: 600; color: var(--muted); font-size: 13px; padding: 6px 8px; border-bottom: 2px solid var(--ink); }
+  td { text-align: right; padding: 9px 8px; border-bottom: 1px solid #eee5e9; }
+  th:first-child, td:first-child { text-align: left; }
+  .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 8px; }
+  .bar { display: inline-block; height: 6px; background: var(--ink); border-radius: 3px; vertical-align: middle; margin-left: 8px; }
+
+  .chart { margin-top: 20px; }
+  .chart svg { width: 100%; height: auto; display: block; }
+  .chart text { font: 12px "Pretendard Variable", system-ui, sans-serif; fill: var(--muted); }
+
+  /* 번호 통계: 용지 마킹칸 7열 */
+  .grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 8px; }
+  .cell { min-width: 0; border: 1.5px solid var(--ink); padding: 6px 6px 6px; text-align: center; background: var(--paper); }
+  .cell .n { display: block; font-weight: 800; font-size: 17px; color: var(--ink); }
+  .cell .mark { display: block; height: 6px; background: #f1eef0; margin: 4px 0 3px; }
+  .cell .mark i { display: block; height: 100%; background: var(--marker); }
+  .cell .f { display: block; font-size: 12px; color: var(--muted); line-height: 1.2; }
+  .cell.hot { background: var(--ink-soft); }
+  .legend { display: flex; gap: 16px; align-items: center; margin-top: 12px; font-size: 13px; color: var(--muted); flex-wrap: wrap; }
+
+  footer { margin-top: 40px; padding-top: 16px; border-top: 2px solid var(--ink); font-size: 13px; color: var(--muted); }
+  footer a { color: var(--ink); }
+  a:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+
+  @media (max-width: 560px) {
+    .slip { margin: 0; padding: 24px 16px 32px; }
+    header { grid-template-columns: 1fr; }
+    .draw { grid-column: 1; grid-row: auto; text-align: left; }
+    .ball { width: 34px; height: 34px; font-size: 14px; }
+    .games li { grid-template-columns: 28px 1fr; }
+    .games .strategy { grid-column: 2; margin-top: -4px; }
+    .grid { gap: 4px; }
+    .cell .n { font-size: 15px; } .cell .f { font-size: 10px; }
+    .hide-sm { display: none; }
+  }
 </style>
 </head>
 <body>
-<h1>로또 분석 추천기</h1>
-<p class="note">추첨은 매회 독립이라 어떤 전략도 1등 확률(1/8,145,060)을 높이지 못합니다. 통계를 보는 재미와 번호 고르는 기준으로만 쓰세요.</p>
+<main class="slip">
+  <header>
+    <p class="brand">lotto-lab</p>
+    <h1 id="title">이번 주 추천</h1>
+    <div class="draw" id="draw"></div>
+  </header>
 
-<h2 id="next-title">이번 주 추천</h2>
-<table id="next"></table>
+  <ul class="games" id="games" aria-label="추천 게임"></ul>
 
-<h2 id="last-title">지난주 결과</h2>
-<div id="last"></div>
+  <h2>지난주 결과</h2>
+  <div id="last"></div>
 
-<h2>전략별 누적 성적</h2>
-<table id="scores"></table>
-<p class="note">장기적으로는 모든 전략이 무작위와 같은 성적(평균 0.8개)으로 수렴합니다.</p>
-<svg id="chart" width="100%" height="220" role="img" aria-label="전략별 가중치 변화"></svg>
+  <h2>전략 성적표</h2>
+  <p class="lead">추첨은 매회 독립이라 장기적으로 모든 전략이 무작위와 같은 평균(0.8개)으로 수렴합니다. 그걸 매주 확인하는 표입니다.</p>
+  <table id="scores"></table>
+  <div class="chart" id="chart"></div>
 
-<h2>번호별 통계 <span class="note">(최근 100회 출현 · 미출현 회차)</span></h2>
-<table id="stats"></table>
+  <h2>번호별 출현</h2>
+  <p class="lead">최근 100회 동안 나온 횟수를 사인펜 막대로 표시했습니다. 분홍 칸은 가장 많이 나온 번호 7개입니다.</p>
+  <div class="grid" id="grid"></div>
+  <p class="legend" id="gapnote"></p>
+
+  <footer>
+    어떤 전략도 1등 확률(1/8,145,060)을 높이지 못합니다. 당첨 확인은 <a href="https://www.dhlottery.co.kr">동행복권</a> 공식 결과로 하세요.
+    매주 토요일 21:30에 자동으로 갱신되며, 코드는 <a href="https://github.com/spro1/lotto-lab">GitHub</a>에 있습니다.
+  </footer>
+</main>
 
 <script>
-const balls = (nums, hit = new Set()) =>
-  nums.map(n => `<span class="ball${hit.has(n) ? " hit" : ""}">${n}</span>`).join("");
+const COLORS = { "빈도형": "#d6336c", "미출현형": "#2f6fdb", "균형형": "#1f9d74", "비인기형": "#e0a100", "무작위": "#8a8a96" };
+const range = n => "r" + Math.min(5, Math.ceil(n / 10));
+const ball = (n, miss) => `<span class="ball ${miss ? "miss" : range(n)}">${n}</span>`;
+const balls = (nums, win) => nums.map(n => ball(n, win && !win.has(n))).join("");
+const fmtDate = d => { const t = new Date(d + "T00:00:00"); return `${t.getMonth() + 1}월 ${t.getDate()}일`; };
+const addDays = (d, k) => { const t = new Date(d + "T00:00:00"); t.setDate(t.getDate() + k); return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}-${String(t.getDate()).padStart(2, "0")}`; };
 const get = f => fetch(`data/${f}`).then(r => r.json());
 
 Promise.all([get("draws.json"), get("picks.json"), get("scores.json")]).then(([draws, picks, scores]) => {
-  const rounds = Object.keys(picks).map(Number).sort((a, b) => a - b);
-  const next = rounds.at(-1);
-  if (next) {
-    document.getElementById("next-title").textContent = `${next}회 추천`;
-    document.getElementById("next").innerHTML =
-      picks[next].games.map((g, i) => `<tr><td>${"ABCDE"[i]}</td><td>${balls(g.numbers)}</td><td>${g.strategy}</td></tr>`).join("");
-  }
-
   const last = draws.at(-1);
-  if (last) {
-    const win = new Set(last.numbers);
-    let html = `<p>${last.round}회 (${last.date}) 당첨번호 ${balls(last.numbers)} + ${balls([last.bonus])}</p>`;
-    if (picks[last.round]) html += "<table>" + picks[last.round].games.map(g =>
-      `<tr><td>${balls(g.numbers, win)}</td><td>${g.strategy}</td><td class="num">${g.numbers.filter(n => win.has(n)).length}개</td></tr>`).join("") + "</table>";
-    else html += `<p class="note">이 회차에 대한 추천 기록이 없습니다.</p>`;
-    document.getElementById("last").innerHTML = html;
-  }
+  const next = Math.max(...Object.keys(picks).map(Number));
+  const nextDate = addDays(last.date, 7);
 
+  // 이번 주
+  document.getElementById("title").textContent = `${next}회 추천`;
+  document.getElementById("draw").innerHTML = `<b>${fmtDate(nextDate)} 토요일</b>20:35 추첨`;
+  document.getElementById("games").innerHTML = picks[next].games.map((g, i) =>
+    `<li><span class="tag">${"ABCDE"[i]}</span><span class="balls">${balls(g.numbers)}</span><span class="strategy">${g.strategy}</span></li>`).join("");
+
+  // 지난주
+  const win = new Set(last.numbers);
+  let html = `<p class="lead">${last.round}회, ${fmtDate(last.date)} 추첨</p>
+    <div class="balls">${balls(last.numbers)}<span class="plus">+</span>${ball(last.bonus)}</div>`;
+  if (picks[last.round]) {
+    html += `<ul class="games" style="margin-top:12px">` + picks[last.round].games.map((g, i) => {
+      const hit = g.numbers.filter(n => win.has(n)).length;
+      return `<li><span class="tag">${"ABCDE"[i]}</span><span class="balls">${balls(g.numbers, win)}</span><span class="hits">${hit}개</span></li>`;
+    }).join("") + "</ul>";
+  } else {
+    html += `<p class="empty" style="margin-top:16px">${last.round}회에는 추천 기록이 없습니다. 첫 채점은 ${next}회 추첨(${fmtDate(nextDate)}) 뒤에 나옵니다.</p>`;
+  }
+  document.getElementById("last").innerHTML = html;
+
+  // 성적표
   const names = Object.keys(scores);
-  document.getElementById("scores").innerHTML = "<tr><th>전략</th><th>채점 회차</th><th>평균 적중</th><th>3개 이상</th><th>현재 가중치</th></tr>" +
+  const maxW = Math.max(...names.map(n => scores[n].weight));
+  document.getElementById("scores").innerHTML =
+    `<tr><th>전략</th><th>채점</th><th>평균 적중</th><th class="hide-sm">3개 이상</th><th>가중치</th></tr>` +
     names.map(n => {
-      const h = scores[n].history, avg = h.length ? h.reduce((s, x) => s + x.hits, 0) / h.length : 0;
-      return `<tr><td>${n}</td><td class="num">${h.length}</td><td class="num">${avg.toFixed(2)}</td><td class="num">${h.filter(x => x.hits >= 3).length}</td><td class="num">${(scores[n].weight * 100).toFixed(1)}%</td></tr>`;
+      const h = scores[n].history, avg = h.length ? (h.reduce((s, x) => s + x.hits, 0) / h.length).toFixed(2) : "–";
+      const w = scores[n].weight;
+      return `<tr><td><span class="swatch" style="background:${COLORS[n] || "#999"}"></span>${n}</td>
+        <td>${h.length}회</td><td>${avg}</td><td class="hide-sm">${h.filter(x => x.hits >= 3).length}</td>
+        <td>${(w * 100).toFixed(1)}%<span class="bar hide-sm" style="width:${Math.round(w / maxW * 48)}px;background:${COLORS[n] || "#999"}"></span></td></tr>`;
     }).join("");
 
-  // 가중치 변화: 전략별 선 하나
-  const svg = document.getElementById("chart"), W = svg.clientWidth || 700, H = 220, pad = 30;
-  const series = names.map(n => [...scores[n].history.map(x => x.weight), scores[n].weight]);
-  const len = Math.max(...series.map(s => s.length), 2), max = Math.max(...series.flat(), 0.01);
-  const colors = ["#4e79a7", "#f28e2b", "#59a14f", "#e15759", "#999"];
-  const x = i => pad + i * (W - pad * 2 - 60) / (len - 1), y = v => H - pad - v / max * (H - pad * 2);
-  svg.innerHTML = series.map((s, k) =>
-    `<polyline fill="none" stroke="${colors[k % 5]}" stroke-width="2" points="${s.map((v, i) => `${x(i)},${y(v)}`).join(" ")}"/>` +
-    `<text x="${x(s.length - 1) + 6}" y="${y(s.at(-1)) + 4}">${names[k]}</text>`).join("") +
-    `<text x="0" y="${y(max) + 4}">${(max * 100).toFixed(0)}%</text><text x="0" y="${y(0)}">0%</text>`;
+  // 가중치 추이: 채점이 2회 이상 쌓여야 선이 됨
+  const chart = document.getElementById("chart");
+  const rounds = [...new Set(names.flatMap(n => scores[n].history.map(x => x.round)))].sort((a, b) => a - b);
+  if (rounds.length < 2) {
+    chart.innerHTML = `<p class="empty">가중치 추이 그래프는 채점이 두 번 쌓이면 나타납니다. 지금은 모든 전략이 같은 출발선(20%)에 있습니다.</p>`;
+  } else {
+    const W = 680, H = 240, L = 40, R = 76, T = 12, B = 28;
+    const pts = n => [...scores[n].history.map(x => [x.round, x.weight]), [rounds.at(-1) + 1, scores[n].weight]];
+    const xs = [rounds[0], rounds.at(-1) + 1];
+    const yMax = Math.max(...names.flatMap(n => pts(n).map(p => p[1]))) * 1.1;
+    const x = r => L + (r - xs[0]) / (xs[1] - xs[0]) * (W - L - R);
+    const y = v => T + (1 - v / yMax) * (H - T - B);
+    const ticks = [0, yMax / 2, yMax].map(v => `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="#eee5e9"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${Math.round(v * 100)}%</text>`).join("");
+    // 끝 라벨이 겹치지 않게 세로로 밀어냄
+    const ends = names.map(n => ({ n, v: y(pts(n).at(-1)[1]) })).sort((a, b) => a.v - b.v);
+    ends.forEach((e, i) => { if (i && e.v - ends[i - 1].v < 14) e.v = ends[i - 1].v + 14; });
+    const lines = names.map(n => `<polyline fill="none" stroke="${COLORS[n] || "#999"}" stroke-width="${n === "무작위" ? 2 : 2.5}" ${n === "무작위" ? 'stroke-dasharray="4 4"' : ""} points="${pts(n).map(p => `${x(p[0])},${y(p[1])}`).join(" ")}"/>`).join("");
+    const labels = ends.map(e => `<text x="${W - R + 8}" y="${e.v + 4}" style="fill:${COLORS[e.n] || "#999"};font-weight:700">${e.n}</text>`).join("");
+    chart.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="전략별 가중치 추이">${ticks}${lines}${labels}
+      <text x="${L}" y="${H - 6}">${xs[0]}회</text><text x="${W - R}" y="${H - 6}" text-anchor="end">${xs[1]}회</text></svg>`;
+  }
 
-  const recent = draws.slice(-100), freq = {}, gap = {};
-  for (let n = 1; n <= 45; n++) { freq[n] = 0; gap[n] = draws.length; }
+  // 번호별 출현: 용지 마킹칸
+  const recent = draws.slice(-100), freq = Array(46).fill(0), gap = Array(46).fill(draws.length);
   recent.forEach(d => d.numbers.forEach(n => freq[n]++));
   draws.forEach((d, i) => d.numbers.forEach(n => gap[n] = draws.length - 1 - i));
-  const rows = [];
-  for (let n = 1; n <= 45; n += 5)
-    rows.push("<tr>" + [0, 1, 2, 3, 4].map(k => n + k).map(m => `<td>${balls([m])} ${freq[m]}회 · ${gap[m]}</td>`).join("") + "</tr>");
-  document.getElementById("stats").innerHTML = rows.join("");
+  const fs = freq.slice(1), hi = Math.max(...fs);
+  const hot = new Set(fs.map((f, i) => [f, i + 1]).sort((a, b) => b[0] - a[0]).slice(0, 7).map(x => x[1]));
+  document.getElementById("grid").innerHTML = Array.from({ length: 45 }, (_, i) => {
+    const n = i + 1;
+    return `<div class="cell${hot.has(n) ? " hot" : ""}" title="${n}번: 최근 100회 중 ${freq[n]}회, ${gap[n] ? gap[n] + "회째 미출현" : "지난주 출현"}">
+      <span class="n">${n}</span><span class="mark"><i style="width:${Math.round(freq[n] / hi * 100)}%"></i></span><span class="f">${freq[n]}회</span></div>`;
+  }).join("");
+  const longest = fs.map((_, i) => i + 1).sort((a, b) => gap[b] - gap[a]).slice(0, 3);
+  document.getElementById("gapnote").textContent = `가장 오래 안 나온 번호: ${longest.map(n => `${n}번(${gap[n]}회)`).join(", ")}`;
+}).catch(() => {
+  document.getElementById("title").textContent = "데이터를 불러오지 못했습니다";
+  document.getElementById("games").innerHTML = `<li><p class="empty">data/*.json을 읽지 못했습니다. 페이지를 새로 고치거나 GitHub Actions 실행 결과를 확인하세요.</p></li>`;
 });
 </script>
 </body>
