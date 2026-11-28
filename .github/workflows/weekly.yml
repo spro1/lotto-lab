@@ -1,0 +1,59 @@
+name: weekly
+
+on:
+  schedule:
+    - cron: "30 12 * * 6"  # 토 21:30 KST, 주 1회만 동행복권에 요청
+  workflow_dispatch:
+    inputs:
+      manual:
+        description: "수동 입력: 회차,번호1..번호6,보너스 (비우면 자동 수집)"
+        required: false
+
+permissions:
+  contents: write
+  issues: write
+  pages: write
+  id-token: write
+
+concurrency: weekly
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    environment: github-pages
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 수집
+        env:
+          MANUAL: ${{ inputs.manual }}
+        run: python pipeline/fetch.py
+      - name: 채점·가중치 갱신
+        run: python pipeline/evaluate.py
+      - name: 추천 생성
+        run: python pipeline/recommend.py
+
+      - name: 커밋
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add data
+          git diff --cached --quiet || git commit -m "data: $(date -u +%F) 주간 갱신"
+          git push
+
+      - name: 페이지 빌드
+        run: mkdir _site && cp -r docs/* _site/ && cp -r data _site/data
+      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/deploy-pages@v4
+
+      - name: 실패 알림
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh issue create --title "주간 파이프라인 실패 $(date -u +%F)" \
+            --body "실행 로그: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          수집이 막혔다면 Actions → weekly → Run workflow 에서 번호를 직접 입력하세요."

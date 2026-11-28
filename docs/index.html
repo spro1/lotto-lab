@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>로또 분석 추천기</title>
+<style>
+  :root { color-scheme: light dark; --ball: #e8eaf0; --muted: #888; }
+  body { font: 15px/1.5 system-ui, sans-serif; max-width: 760px; margin: 2rem auto; padding: 0 1rem; }
+  h2 { margin-top: 2rem; font-size: 1.1rem; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { text-align: left; padding: .35rem .5rem; border-bottom: 1px solid #8884; }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .ball { display: inline-block; width: 2em; height: 2em; line-height: 2em; text-align: center; border-radius: 50%;
+          background: var(--ball); color: #222; margin-right: .2em; font-weight: 600; }
+  .hit { background: #f5c542; }
+  .note { color: var(--muted); font-size: .9em; }
+  svg text { fill: currentColor; font-size: 11px; }
+</style>
+</head>
+<body>
+<h1>로또 분석 추천기</h1>
+<p class="note">추첨은 매회 독립이라 어떤 전략도 1등 확률(1/8,145,060)을 높이지 못합니다. 통계를 보는 재미와 번호 고르는 기준으로만 쓰세요.</p>
+
+<h2 id="next-title">이번 주 추천</h2>
+<table id="next"></table>
+
+<h2 id="last-title">지난주 결과</h2>
+<div id="last"></div>
+
+<h2>전략별 누적 성적</h2>
+<table id="scores"></table>
+<p class="note">장기적으로는 모든 전략이 무작위와 같은 성적(평균 0.8개)으로 수렴합니다.</p>
+<svg id="chart" width="100%" height="220" role="img" aria-label="전략별 가중치 변화"></svg>
+
+<h2>번호별 통계 <span class="note">(최근 100회 출현 · 미출현 회차)</span></h2>
+<table id="stats"></table>
+
+<script>
+const balls = (nums, hit = new Set()) =>
+  nums.map(n => `<span class="ball${hit.has(n) ? " hit" : ""}">${n}</span>`).join("");
+const get = f => fetch(`data/${f}`).then(r => r.json());
+
+Promise.all([get("draws.json"), get("picks.json"), get("scores.json")]).then(([draws, picks, scores]) => {
+  const rounds = Object.keys(picks).map(Number).sort((a, b) => a - b);
+  const next = rounds.at(-1);
+  if (next) {
+    document.getElementById("next-title").textContent = `${next}회 추천`;
+    document.getElementById("next").innerHTML =
+      picks[next].games.map((g, i) => `<tr><td>${"ABCDE"[i]}</td><td>${balls(g.numbers)}</td><td>${g.strategy}</td></tr>`).join("");
+  }
+
+  const last = draws.at(-1);
+  if (last) {
+    const win = new Set(last.numbers);
+    let html = `<p>${last.round}회 (${last.date}) 당첨번호 ${balls(last.numbers)} + ${balls([last.bonus])}</p>`;
+    if (picks[last.round]) html += "<table>" + picks[last.round].games.map(g =>
+      `<tr><td>${balls(g.numbers, win)}</td><td>${g.strategy}</td><td class="num">${g.numbers.filter(n => win.has(n)).length}개</td></tr>`).join("") + "</table>";
+    else html += `<p class="note">이 회차에 대한 추천 기록이 없습니다.</p>`;
+    document.getElementById("last").innerHTML = html;
+  }
+
+  const names = Object.keys(scores);
+  document.getElementById("scores").innerHTML = "<tr><th>전략</th><th>채점 회차</th><th>평균 적중</th><th>3개 이상</th><th>현재 가중치</th></tr>" +
+    names.map(n => {
+      const h = scores[n].history, avg = h.length ? h.reduce((s, x) => s + x.hits, 0) / h.length : 0;
+      return `<tr><td>${n}</td><td class="num">${h.length}</td><td class="num">${avg.toFixed(2)}</td><td class="num">${h.filter(x => x.hits >= 3).length}</td><td class="num">${(scores[n].weight * 100).toFixed(1)}%</td></tr>`;
+    }).join("");
+
+  // 가중치 변화: 전략별 선 하나
+  const svg = document.getElementById("chart"), W = svg.clientWidth || 700, H = 220, pad = 30;
+  const series = names.map(n => [...scores[n].history.map(x => x.weight), scores[n].weight]);
+  const len = Math.max(...series.map(s => s.length), 2), max = Math.max(...series.flat(), 0.01);
+  const colors = ["#4e79a7", "#f28e2b", "#59a14f", "#e15759", "#999"];
+  const x = i => pad + i * (W - pad * 2 - 60) / (len - 1), y = v => H - pad - v / max * (H - pad * 2);
+  svg.innerHTML = series.map((s, k) =>
+    `<polyline fill="none" stroke="${colors[k % 5]}" stroke-width="2" points="${s.map((v, i) => `${x(i)},${y(v)}`).join(" ")}"/>` +
+    `<text x="${x(s.length - 1) + 6}" y="${y(s.at(-1)) + 4}">${names[k]}</text>`).join("") +
+    `<text x="0" y="${y(max) + 4}">${(max * 100).toFixed(0)}%</text><text x="0" y="${y(0)}">0%</text>`;
+
+  const recent = draws.slice(-100), freq = {}, gap = {};
+  for (let n = 1; n <= 45; n++) { freq[n] = 0; gap[n] = draws.length; }
+  recent.forEach(d => d.numbers.forEach(n => freq[n]++));
+  draws.forEach((d, i) => d.numbers.forEach(n => gap[n] = draws.length - 1 - i));
+  const rows = [];
+  for (let n = 1; n <= 45; n += 5)
+    rows.push("<tr>" + [0, 1, 2, 3, 4].map(k => n + k).map(m => `<td>${balls([m])} ${freq[m]}회 · ${gap[m]}</td>`).join("") + "</tr>");
+  document.getElementById("stats").innerHTML = rows.join("");
+});
+</script>
+</body>
+</html>
